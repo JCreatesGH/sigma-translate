@@ -1,0 +1,14 @@
+title: Suspicious PowerShell Download
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '\powershell.exe'
+    CommandLine|contains:
+      - 'DownloadString'
+      - 'Invoke-WebRequest'
+  filter:
+    User: 'SYSTEM'
+  condition: selection and not filter
+level: high
