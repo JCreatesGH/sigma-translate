@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, List
 # ---- per-backend leaf renderers ----------------------------------------------
 
 def _spl(field: str, op: str, value: str) -> str:
-    v = str(value)
+    v = str(value).replace('"', '\\"')
     if op == "eq":        return f'{field}="{v}"'
     if op == "contains":  return f'{field}="*{v}*"'
     if op == "startswith":return f'{field}="{v}*"'
@@ -32,7 +32,19 @@ def _dql(field: str, op: str, value: str) -> str:
     if op == "re":        return f'matchesPhrase({field}, "{v}")'
     return f'{field} == "{v}"'
 
-BACKENDS: Dict[str, Callable[[str, str, str], str]] = {"spl": _spl, "kql": _kql, "dql": _dql}
+def _es(field: str, op: str, value: str) -> str:
+    """Elasticsearch / Lucene query string syntax (Kibana, ELK SIEM)."""
+    v = str(value)
+    if op == "eq":        return f'{field}:"{v}"'
+    if op == "contains":  return f'{field}:*{v}*'
+    if op == "startswith":return f'{field}:{v}*'
+    if op == "endswith":  return f'{field}:*{v}'
+    if op == "re":        return f'{field}:/{v}/'
+    return f'{field}:"{v}"'
+
+BACKENDS: Dict[str, Callable[[str, str, str], str]] = {
+    "spl": _spl, "kql": _kql, "dql": _dql, "es": _es,
+}
 
 _MODIFIERS = {"contains", "startswith", "endswith", "re"}
 
@@ -63,22 +75,42 @@ def _render_selection(sel: Any, leaf: Callable) -> str:
 def _eval_condition(condition: str, selections: Dict[str, Any], leaf: Callable) -> str:
     rendered = {name: _render_selection(sel, leaf) for name, sel in selections.items()}
 
-    def expand_of(m):
-        qty, pattern = m.group(1), m.group(2)
-        names = [n for n in rendered if re.fullmatch(pattern.replace("*", ".*"), n)]
-        joined = " OR ".join(rendered[n] for n in names) if names else "FALSE"
-        return f"({joined})"
+    # Rendered clauses are stashed behind collision-proof placeholders and only spliced
+    # back in at the very end, so (a) a selection name never matches inside another
+    # selection's rendered text and (b) the and/or/not keyword-casing pass below can't
+    # corrupt a field *value* that happens to contain the word "and"/"or"/"not".
+    placeholders: Dict[str, str] = {}
 
-    expr = condition
-    expr = re.sub(r"\b(1|all)\s+of\s+([\w*]+)", expand_of, expr)
-    # replace bare selection names with their rendered clause (function repl so
-    # backslashes/group-like sequences in values are not interpreted)
+    def stash(text: str) -> str:
+        token = f"\x00{len(placeholders)}\x00"
+        placeholders[token] = text
+        return token
+
+    def expand_of(m: "re.Match") -> str:
+        qty, pattern = m.group(1), m.group(2)
+        if pattern == "them":
+            names = list(rendered)
+        else:
+            regex = re.escape(pattern).replace(r"\*", ".*")
+            names = [n for n in rendered if re.fullmatch(regex, n)]
+        if not names:
+            return stash("FALSE")
+        joiner = " AND " if qty == "all" else " OR "
+        return stash("(" + joiner.join(rendered[n] for n in names) + ")")
+
+    # No trailing \b: a wildcard pattern can end in '*', which is not a word char.
+    expr = re.sub(r"\b(1|all)\s+of\s+(them|[\w*]+)", expand_of, condition)
+
+    # Replace remaining bare selection references (longest name first to avoid prefixes).
     for name in sorted(rendered, key=len, reverse=True):
-        expr = re.sub(rf"\b{re.escape(name)}\b", lambda m, r=rendered[name]: r, expr)
-    # normalize boolean keywords to uppercase for the target
+        expr = re.sub(rf"\b{re.escape(name)}\b", lambda _m, t=stash(rendered[name]): t, expr)
+
     expr = re.sub(r"\band\b", "AND", expr)
     expr = re.sub(r"\bor\b", "OR", expr)
     expr = re.sub(r"\bnot\b", "NOT", expr)
+
+    for token, text in placeholders.items():
+        expr = expr.replace(token, text)
     return expr.strip()
 
 
@@ -91,4 +123,6 @@ def translate(rule, backend: str = "spl") -> str:
         return f"search {where}"
     if backend == "kql":
         return f"{rule.logsource.get('product','events')}\n| where {where}"
+    if backend == "es":
+        return where
     return f"fetch logs\n| filter {where}"
