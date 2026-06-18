@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sigmatrans"
-version = "0.1.0"
+version = "0.2.0"
 description = "Compile Sigma detection rules into Splunk SPL, Microsoft KQL, Dynatrace DQL, and Elasticsearch."
 readme = "README.md"
 authors = [{ name = "Joshua John", email = "josh202@gmail.com" }]

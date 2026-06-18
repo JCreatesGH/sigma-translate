@@ -5,8 +5,13 @@ from typing import Any, Callable, Dict, List
 
 # ---- per-backend leaf renderers ----------------------------------------------
 
+# Numeric comparison ops emit an *unquoted* value; everything else is quoted.
+_COMPARE = {"lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
+
 def _spl(field: str, op: str, value: str) -> str:
     v = str(value).replace('"', '\\"')
+    if op == "null":      return f'NOT {field}="*"'
+    if op in _COMPARE:    return f'{field}{_COMPARE[op]}{v}'
     if op == "eq":        return f'{field}="{v}"'
     if op == "contains":  return f'{field}="*{v}*"'
     if op == "startswith":return f'{field}="{v}*"'
@@ -16,6 +21,8 @@ def _spl(field: str, op: str, value: str) -> str:
 
 def _kql(field: str, op: str, value: str) -> str:
     v = str(value).replace('"', '\\"')
+    if op == "null":      return f'isnull({field})'
+    if op in _COMPARE:    return f'{field} {_COMPARE[op]} {v}'
     if op == "eq":        return f'{field} == "{v}"'
     if op == "contains":  return f'{field} contains "{v}"'
     if op == "startswith":return f'{field} startswith "{v}"'
@@ -25,6 +32,8 @@ def _kql(field: str, op: str, value: str) -> str:
 
 def _dql(field: str, op: str, value: str) -> str:
     v = str(value).replace('"', '\\"')
+    if op == "null":      return f'isNull({field})'
+    if op in _COMPARE:    return f'{field} {_COMPARE[op]} {v}'
     if op == "eq":        return f'{field} == "{v}"'
     if op == "contains":  return f'contains({field}, "{v}")'
     if op == "startswith":return f'startsWith({field}, "{v}")'
@@ -35,6 +44,8 @@ def _dql(field: str, op: str, value: str) -> str:
 def _es(field: str, op: str, value: str) -> str:
     """Elasticsearch / Lucene query string syntax (Kibana, ELK SIEM)."""
     v = str(value)
+    if op == "null":      return f'NOT {field}:*'
+    if op in _COMPARE:    return f'{field}:{_COMPARE[op]}{v}'
     if op == "eq":        return f'{field}:"{v}"'
     if op == "contains":  return f'{field}:*{v}*'
     if op == "startswith":return f'{field}:{v}*'
@@ -46,18 +57,24 @@ BACKENDS: Dict[str, Callable[[str, str, str], str]] = {
     "spl": _spl, "kql": _kql, "dql": _dql, "es": _es,
 }
 
-_MODIFIERS = {"contains", "startswith", "endswith", "re"}
+# Field modifiers that change the comparison operator (Sigma `field|mod: value`).
+_MODIFIERS = {"contains", "startswith", "endswith", "re", *_COMPARE}
 
 
 def _leaf(field_spec: str, value: Any, leaf: Callable) -> str:
     parts = field_spec.split("|")
     field = parts[0]
+    mods = parts[1:]
     op = "eq"
-    for mod in parts[1:]:
+    for mod in mods:
         if mod in _MODIFIERS:
             op = mod
+    if value is None:                       # `field: null` -> field-absent check
+        return leaf(field, "null", "")
     if isinstance(value, list):
-        inner = " OR ".join(leaf(field, op, v) for v in value)
+        # the `|all` modifier ANDs the values (e.g. CommandLine contains a *and* b)
+        joiner = " AND " if "all" in mods else " OR "
+        inner = joiner.join(leaf(field, op, str(v)) for v in value)
         return f"({inner})"
     return leaf(field, op, str(value))
 

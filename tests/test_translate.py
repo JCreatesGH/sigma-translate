@@ -75,3 +75,38 @@ def test_elasticsearch_backend():
     assert 'Image:*\\powershell.exe' in q          # endswith -> *suffix (Lucene)
     assert 'CommandLine:*DownloadString*' in q     # contains
     assert "NOT" in q and 'User:"SYSTEM"' in q
+
+
+def _sel_rule(sel_body: str):
+    return load_rule(
+        "title: t\nlogsource: {product: x}\ndetection:\n"
+        f"  sel: {{{sel_body}}}\n  condition: sel\n")
+
+
+def test_null_value_is_an_absence_check_not_the_string_none():
+    rule = _sel_rule("TargetFilename: null")
+    assert translate(rule, "spl") == 'search NOT TargetFilename="*"'
+    assert "isnull(TargetFilename)" in translate(rule, "kql")
+    assert "isNull(TargetFilename)" in translate(rule, "dql")
+    assert "NOT TargetFilename:*" in translate(rule, "es")
+    assert "None" not in translate(rule, "spl")   # the old bug
+
+
+def test_all_modifier_ands_the_values():
+    rule = _sel_rule("CommandLine|contains|all: ['-enc', 'bypass']")
+    q = translate(rule, "spl")
+    assert 'CommandLine="*-enc*"' in q and 'CommandLine="*bypass*"' in q
+    assert " AND " in q and " OR " not in q       # |all -> AND, not the default OR
+
+
+def test_list_without_all_still_ors():
+    rule = _sel_rule("CommandLine|contains: ['-enc', 'bypass']")
+    assert " OR " in translate(rule, "spl")
+
+
+def test_numeric_comparison_modifiers():
+    rule = _sel_rule("Count|gte: 5")
+    assert translate(rule, "spl") == "search Count>=5"        # unquoted numeric
+    assert "Count >= 5" in translate(rule, "kql")
+    assert "Count:>=5" in translate(rule, "es")
+    assert "Count < 10" in translate(_sel_rule("Count|lt: 10"), "dql")

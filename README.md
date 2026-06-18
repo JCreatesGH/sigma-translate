@@ -39,7 +39,9 @@ print(translate(rule, "es"))    # Elasticsearch / Lucene
 ## Supported Sigma semantics
 
 - **Field modifiers** — `contains`, `startswith`, `endswith`, `re`, mapped to each backend's idiom (`field="*x*"` in SPL, `field contains "x"` in KQL, `contains(field,"x")` in DQL, `field:*x*` in Lucene).
-- **Value lists** → OR; **map selections** → AND; **list selections** → OR.
+- **Numeric comparisons** — `field|lt`, `|lte`, `|gt`, `|gte` emit an unquoted comparison (`Count>=3`, `Count >= 3`, `Count:>=3`).
+- **Null matches** — `field: null` compiles to a field-absent check per backend (`NOT field="*"`, `isnull(field)`, `isNull(field)`, `NOT field:*`) — not the literal string `"None"`.
+- **Value lists** → OR by default; the **`|all`** modifier ANDs them (`CommandLine|contains|all: [a, b]` → contains a *and* b). **Map selections** → AND; **list selections** → OR.
 - **Conditions** — `and` / `or` / `not`, named selection references, and the quantifiers `1 of …` (OR) and `all of …` (AND), including the `1 of them` / `all of them` and `1 of sel_*` wildcard forms.
 
 ```yaml
@@ -60,7 +62,7 @@ value that contains the word `and`/`or`/`not` is never mistaken for an operator.
 ## Development
 
 ```bash
-pip install -e .[dev] && python -m pytest -q   # 15 tests
+pip install -e .[dev] && python -m pytest -q   # 19 tests
 ```
 
 ## License
