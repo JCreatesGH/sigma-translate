@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sigmatrans"
-version = "0.2.0"
-description = "Compile Sigma detection rules into Splunk SPL, Microsoft KQL, Dynatrace DQL, and Elasticsearch."
+version = "0.3.0"
+description = "Compile Sigma detection rules into Splunk SPL, Microsoft KQL, Dynatrace DQL, Elasticsearch, and QRadar AQL."
 readme = "README.md"
 authors = [{ name = "Joshua John", email = "josh202@gmail.com" }]
 requires-python = ">=3.8"
 license = { text = "MIT" }
 dependencies = ["PyYAML>=5.4"]
-keywords = ["sigma", "siem", "detection", "splunk", "kql", "dynatrace", "elasticsearch", "security"]
+keywords = ["sigma", "siem", "detection", "splunk", "kql", "dynatrace", "elasticsearch", "qradar", "aql", "security"]
 
 [project.scripts]
 sigmatrans = "sigmatrans.cli:main"

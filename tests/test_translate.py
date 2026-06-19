@@ -110,3 +110,36 @@ def test_numeric_comparison_modifiers():
     assert "Count >= 5" in translate(rule, "kql")
     assert "Count:>=5" in translate(rule, "es")
     assert "Count < 10" in translate(_sel_rule("Count|lt: 10"), "dql")
+
+
+def test_qradar_aql_backend():
+    q = translate(RULE, "aql")
+    assert q.startswith("SELECT * FROM events WHERE ")
+    assert "Image ILIKE '%\\powershell.exe'" in q            # endswith -> ILIKE '%suffix'
+    assert "CommandLine ILIKE '%DownloadString%'" in q       # contains
+    assert "User = 'SYSTEM'" in q and "NOT" in q
+
+
+def test_aql_null_and_numeric_and_regex():
+    assert "TargetFilename IS NULL" in translate(_sel_rule("TargetFilename: null"), "aql")
+    assert "Count >= 5" in translate(_sel_rule("Count|gte: 5"), "aql")
+    assert "Cmd IMATCHES 'foo.*'" in translate(_sel_rule("Cmd|re: 'foo.*'"), "aql")
+
+
+def test_aql_escapes_single_quotes():
+    q = translate(_sel_rule("User: \"O'Brien\""), "aql")
+    assert "User = 'O''Brien'" in q                          # SQL-style '' escaping
+
+
+def test_field_map_renames_fields_across_backends():
+    rule = _sel_rule("Image|endswith: '\\powershell.exe'")
+    fm = {"Image": "process.executable"}
+    assert 'process.executable="*\\powershell.exe"' in translate(rule, "spl", fm)
+    assert "process.executable endswith" in translate(rule, "kql", fm)
+    assert "Image" not in translate(rule, "spl", fm)          # original name gone
+
+
+def test_field_map_only_touches_mapped_fields():
+    rule = _sel_rule("CommandLine|contains: 'x', Other: 'y'")
+    q = translate(rule, "spl", {"CommandLine": "cmd"})
+    assert 'cmd="*x*"' in q and 'Other="y"' in q             # unmapped field untouched

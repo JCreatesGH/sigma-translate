@@ -3,6 +3,17 @@
 All notable changes are documented here, following
 [Keep a Changelog](https://keepachangelog.com/) and [SemVer](https://semver.org/).
 
+## [0.3.0]
+
+### Added
+- **IBM QRadar AQL backend** (`aql`) — emits `SELECT * FROM events WHERE …` with `ILIKE`
+  wildcard matching, `IMATCHES` regex, `IS NULL`, numeric comparisons, and SQL-style
+  single-quote escaping. Now five backends.
+- **Field mapping.** `translate(rule, backend, field_map={...})` renames Sigma fields to the
+  target schema (e.g. `Image` → `process.executable`) across every backend; CLI exposes it as
+  repeatable `--map SIGMA=TARGET` / `-m`. Modifiers on a field (`Image|endswith`) are
+  preserved through the rename; unmapped fields are untouched.
+
 ## [0.2.0]
 
 ### Added

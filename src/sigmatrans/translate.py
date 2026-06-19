@@ -53,8 +53,20 @@ def _es(field: str, op: str, value: str) -> str:
     if op == "re":        return f'{field}:/{v}/'
     return f'{field}:"{v}"'
 
+def _aql(field: str, op: str, value: str) -> str:
+    """IBM QRadar AQL — SQL-like, single-quoted strings, ILIKE for wildcards."""
+    v = str(value).replace("'", "''")        # SQL-style single-quote escaping
+    if op == "null":      return f'{field} IS NULL'
+    if op in _COMPARE:    return f'{field} {_COMPARE[op]} {v}'
+    if op == "eq":        return f"{field} = '{v}'"
+    if op == "contains":  return f"{field} ILIKE '%{v}%'"
+    if op == "startswith":return f"{field} ILIKE '{v}%'"
+    if op == "endswith":  return f"{field} ILIKE '%{v}'"
+    if op == "re":        return f"{field} IMATCHES '{v}'"
+    return f"{field} = '{v}'"
+
 BACKENDS: Dict[str, Callable[[str, str, str], str]] = {
-    "spl": _spl, "kql": _kql, "dql": _dql, "es": _es,
+    "spl": _spl, "kql": _kql, "dql": _dql, "es": _es, "aql": _aql,
 }
 
 # Field modifiers that change the comparison operator (Sigma `field|mod: value`).
@@ -131,15 +143,38 @@ def _eval_condition(condition: str, selections: Dict[str, Any], leaf: Callable) 
     return expr.strip()
 
 
-def translate(rule, backend: str = "spl") -> str:
+def _apply_field_map(selections: Dict[str, Any], field_map: Dict[str, str]) -> Dict[str, Any]:
+    """Rename Sigma fields to the target schema (the part before any `|modifier`)."""
+    def remap_key(k: str) -> str:
+        field, sep, mods = k.partition("|")
+        return field_map.get(field, field) + (sep + mods if sep else "")
+
+    def walk(sel: Any) -> Any:
+        if isinstance(sel, list):
+            return [walk(s) for s in sel]
+        if isinstance(sel, dict):
+            return {remap_key(k): walk(v) for k, v in sel.items()}
+        return sel
+
+    return {name: walk(sel) for name, sel in selections.items()}
+
+
+def translate(rule, backend: str = "spl", field_map: Dict[str, str] = None) -> str:
+    """Compile a rule's detection into `backend`. `field_map` renames Sigma fields to
+    the target schema, e.g. `{"Image": "process.executable"}`."""
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend}; choose {list(BACKENDS)}")
     leaf = BACKENDS[backend]
-    where = _eval_condition(rule.condition, rule.selections(), leaf)
+    selections = rule.selections()
+    if field_map:
+        selections = _apply_field_map(selections, field_map)
+    where = _eval_condition(rule.condition, selections, leaf)
     if backend == "spl":
         return f"search {where}"
     if backend == "kql":
         return f"{rule.logsource.get('product','events')}\n| where {where}"
     if backend == "es":
         return where
+    if backend == "aql":
+        return f"SELECT * FROM events WHERE {where}"
     return f"fetch logs\n| filter {where}"
